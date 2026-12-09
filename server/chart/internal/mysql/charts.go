@@ -3,6 +3,8 @@ package mysql
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -380,12 +382,26 @@ func (ds *Datastore) ResolveCVEChartEntities(ctx context.Context, filter types.C
 
 // collectedCVEs returns the CVEs with an open row that pass the filter's
 // cve_meta predicate. It ignores the filter's categories and exclusions.
+//
+// The open rows are in host_scd_refs once a collection has run since the
+// upgrade that added it, and in host_scd_data before that, never in both.
 func (ds *Datastore) collectedCVEs(ctx context.Context, filter types.CVEChartFilter) (map[string]struct{}, error) {
 	metaClause, metaArgs := cveMetaPredicate(filter)
 
+	table := `host_scd_data`
+	var one int
+	switch err := sqlx.GetContext(ctx, ds.reader(ctx), &one,
+		`SELECT 1 FROM host_scd_refs WHERE valid_to = ? AND dataset = ? LIMIT 1`, scdOpenSentinel, api.MetricCVE); {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return nil, ctxerr.Wrap(ctx, err, "check for open CVE reference rows")
+	default:
+		table = `host_scd_refs`
+	}
+
 	// A dataset's open rows sit together in idx_valid_to_dataset, which also
 	// holds the CVE, so the hint keeps this read off the history.
-	from := `host_scd_data d FORCE INDEX (idx_valid_to_dataset)`
+	from := table + ` d FORCE INDEX (idx_valid_to_dataset)`
 	cvssOnly := metaClause != "" && filter.EPSSMin == nil && filter.EPSSMax == nil && !filter.KnownExploit
 	switch {
 	case cvssOnly:

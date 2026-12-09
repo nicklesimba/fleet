@@ -279,3 +279,37 @@ func TestResolveCVEChartEntities(t *testing.T) {
 		})
 	}
 }
+
+// The open rows are in host_scd_data until the first collection after the
+// upgrade, and in host_scd_refs from then on.
+func TestResolveCVEChartEntitiesOpenRowsTable(t *testing.T) {
+	tdb := testutils.SetupTestDB(t, "chart_mysql")
+	defer tdb.TruncateTables(t)
+	ds := NewDatastore(tdb.Conns(), tdb.Logger)
+
+	for _, cve := range []string{"CVE-OLD", "CVE-NEW", "CVE-OTHER"} {
+		seedCVEMeta(t, tdb, cve, 9.5, 0.80, true)
+	}
+	d0 := time.Date(2026, 4, 8, 0, 0, 0, 0, time.UTC)
+	tdb.InsertSCDRowWithHostIDs(t, api.MetricCVE, "CVE-OLD", []uint{1}, d0, scdOpenSentinel)
+	tdb.InsertSCDRef(t, "other", "CVE-OTHER", []uint{1}, d0, scdOpenSentinel, time.Now())
+	tdb.InsertSCDRef(t, api.MetricCVE, "CVE-CLOSED", []uint{1}, d0.Add(-24*time.Hour), d0, time.Now())
+
+	filters := map[string]types.CVEChartFilter{
+		"no filter":      {},
+		"CVSS range":     {CVSSMin: new(9.0), CVSSMax: new(10.0)},
+		"known exploits": {KnownExploit: true},
+	}
+	resolve := func(t *testing.T, want ...string) {
+		t.Helper()
+		for name, filter := range filters {
+			got, err := ds.ResolveCVEChartEntities(t.Context(), filter)
+			require.NoError(t, err)
+			require.Equal(t, want, got, name)
+		}
+	}
+
+	resolve(t, "CVE-OLD")
+	tdb.InsertSCDRef(t, api.MetricCVE, "CVE-NEW", []uint{1}, d0, scdOpenSentinel, time.Now())
+	resolve(t, "CVE-NEW")
+}
