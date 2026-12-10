@@ -44,7 +44,10 @@ Backfill mode matches the live collector's sample strategy for each dataset:
   The server keeps CVE history in `host_scd_sets` and `host_scd_refs`, and
   reads the rows this tool writes as history from before those tables. Its
   next collection closes every open backfilled row at the start of that day
-  and continues in its own tables. Once the server has collected, the chart
+  and continues in its own tables. After each of its collections it converts
+  the backfilled rows into those tables, keeping their state at each UTC
+  midnight up to where its own rows start, and deletes them: backfilling after
+  the server has collected leaves nothing to chart. Once the server has collected, the chart
   counts only the CVEs its last collection found on a host, so backfilled CVEs
   that no host really has are not charted, past days included.
 
